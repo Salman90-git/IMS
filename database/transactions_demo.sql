@@ -1,0 +1,63 @@
+-- ============================================================================
+-- Transactions, Locking, Deadlock Prevention & Isolation Level Demo
+-- Run interactively across two MySQL client sessions (Session A & Session B)
+-- during the ADBMS viva.
+-- ============================================================================
+
+USE stockroom_ims;
+
+-- ----------------------------------------------------------------------------
+-- DEMO 1: Pessimistic Locking (SELECT ... FOR UPDATE) prevents double-selling
+-- ----------------------------------------------------------------------------
+-- Session A:
+--   START TRANSACTION;
+--   SELECT quantity_on_hand FROM Inventory WHERE product_id = 2 AND warehouse_id = 1 FOR UPDATE;
+--   -- (Session A holds X-lock on this row; do not commit yet)
+--
+-- Session B:
+--   SET innodb_lock_wait_timeout = 5;
+--   START TRANSACTION;
+--   SELECT quantity_on_hand FROM Inventory WHERE product_id = 2 AND warehouse_id = 1 FOR UPDATE;
+--   -- Session B blocks until Session A commits or times out (Error 1205).
+
+-- ----------------------------------------------------------------------------
+-- DEMO 2: Deadlock Reproduction vs. Deterministic Lock Ordering
+-- ----------------------------------------------------------------------------
+-- Unordered locking causes Error 1213 (Deadlock found):
+--   Session A: UPDATE Inventory SET quantity_on_hand = quantity_on_hand WHERE product_id = 1 AND warehouse_id = 1;
+--   Session B: UPDATE Inventory SET quantity_on_hand = quantity_on_hand WHERE product_id = 1 AND warehouse_id = 2;
+--   Session A: UPDATE Inventory SET quantity_on_hand = quantity_on_hand WHERE product_id = 1 AND warehouse_id = 2; -- waits
+--   Session B: UPDATE Inventory SET quantity_on_hand = quantity_on_hand WHERE product_id = 1 AND warehouse_id = 1; -- DEADLOCK!
+--
+-- Why transfer_stock() never deadlocks:
+--   It always locks LEAST(from_wh, to_wh) first, then GREATEST(from_wh, to_wh).
+
+-- ----------------------------------------------------------------------------
+-- DEMO 3: Isolation Levels (READ COMMITTED vs REPEATABLE READ)
+-- ----------------------------------------------------------------------------
+-- Session A:
+--   SET SESSION TRANSACTION ISOLATION LEVEL REPEATABLE READ;
+--   START TRANSACTION;
+--   SELECT quantity_on_hand FROM Inventory WHERE product_id = 1 AND warehouse_id = 1;
+--
+-- Session B:
+--   CALL adjust_stock(1, 1, 5, 'Count correction', 1);
+--
+-- Session A:
+--   SELECT quantity_on_hand FROM Inventory WHERE product_id = 1 AND warehouse_id = 1;
+--   -- Still sees the snapshot from transaction start (MVCC consistent read)!
+--   COMMIT;
+
+-- ----------------------------------------------------------------------------
+-- DEMO 4: Concurrent Customer Orders for the Last Unit (Customer Lite)
+-- Why there is no reserved_quantity column:
+--   place_customer_order() locks candidate Inventory rows (ORDER BY warehouse_id,
+--   product_id FOR UPDATE) and verifies a warehouse can fulfill the order, then
+--   saves the order as 'Draft' ('Awaiting confirmation') without deducting stock.
+--   Two customers ordering the last unit concurrently can both submit Draft orders.
+--   At staff confirmation time, confirm_sales_order() acquires X-locks (FOR UPDATE):
+--     Session A (Staff confirming Customer 1's SO): succeeds (1 -> 0, logs SALE).
+--     Session B (Staff confirming Customer 2's SO): blocks until Session A commits,
+--       then sees quantity_on_hand = 0 and trg_so_before_update raises SIGNAL 45000
+--       ("Insufficient stock..."), so stock NEVER goes negative.
+-- ----------------------------------------------------------------------------

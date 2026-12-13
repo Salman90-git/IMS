@@ -1,0 +1,27 @@
+# Secrets & local env
+.env
+*.env.local
+
+# Backups & logs
+backups/
+*.sql.bak
+*.log
+
+# Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Frontend / Node
+frontend/node_modules/
+frontend/dist/
+node_modules/
+dist/
+
+# Misc archives / IDE
+*.zip
+.vscode/
+.DS_Store
+Thumbs.db

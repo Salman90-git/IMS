@@ -1,0 +1,53 @@
+# Docker Compose: MySQL 8.0 Primary-Replica Replication Demo for ADBMS Viva
+# Ports: Primary -> 3307, Replica -> 3308 (avoids conflict with local MySQL on 3306)
+
+services:
+  mysql-primary:
+    image: mysql:8.0
+    container_name: stockroom-primary
+    environment:
+      MYSQL_ROOT_PASSWORD: rootpassword
+      MYSQL_DATABASE: stockroom_ims
+    ports:
+      - "3307:3306"
+    command:
+      - --server-id=1
+      - --log-bin=mysql-bin
+      - --binlog-format=ROW
+      - --gtid-mode=ON
+      - --enforce-gtid-consistency=ON
+    volumes:
+      - ./primary-init.sql:/docker-entrypoint-initdb.d/01-repl-user.sql:ro
+      - ../schema.sql:/docker-entrypoint-initdb.d/02-schema.sql:ro
+      - ../triggers.sql:/docker-entrypoint-initdb.d/03-triggers.sql:ro
+      - ../procedures.sql:/docker-entrypoint-initdb.d/04-procedures.sql:ro
+      - ../views.sql:/docker-entrypoint-initdb.d/05-views.sql:ro
+      - ../seed.sql:/docker-entrypoint-initdb.d/06-seed.sql:ro
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-prootpassword"]
+      interval: 5s
+      timeout: 5s
+      retries: 15
+
+  mysql-replica:
+    image: mysql:8.0
+    container_name: stockroom-replica
+    depends_on:
+      mysql-primary:
+        condition: service_healthy
+    environment:
+      MYSQL_ROOT_PASSWORD: rootpassword
+    ports:
+      - "3308:3306"
+    command:
+      - --server-id=2
+      - --read-only=ON
+      - --super-read-only=ON
+      - --gtid-mode=ON
+      - --enforce-gtid-consistency=ON
+      - --relay-log=relay-bin
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-prootpassword"]
+      interval: 5s
+      timeout: 5s
+      retries: 15
